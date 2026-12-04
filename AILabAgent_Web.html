@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ИИ-Лаборатория (Web-версия)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #121212; color: #e0e0e0; display: flex; flex-direction: column; height: 100vh; }
+  .panel { padding: 10px; background: #1a1a1a; border-bottom: 1px solid #2e2e2e; }
+  .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .header h2 { margin: 0; font-size: 17px; color: #fff; }
+  button { background: #2979ff; color: #fff; border: none; border-radius: 8px; padding: 9px 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  button.secondary { background: #2c2c2c; color: #90caf9; border: 1px solid #3d3d3d; }
+  button:disabled { opacity: 0.5; }
+  input[type="text"], textarea { width: 100%; background: #242424; color: #fff; border: 1px solid #383838; border-radius: 8px; padding: 8px 10px; font-size: 14px; margin-bottom: 6px; font-family: inherit; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  .status { font-size: 12px; color: #aaa; margin-top: 4px; }
+  iframe { flex: 1; width: 100%; border: none; background: #121212; }
+  .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75); align-items: center; justify-content: center; padding: 16px; z-index: 100; }
+  .modal-box { background: #1e1e1e; border: 1px solid #333; border-radius: 12px; padding: 16px; width: 100%; max-width: 400px; }
+  .modal-box h3 { margin-top: 0; font-size: 16px; }
+  label { display: block; font-size: 12px; color: #aaa; margin-bottom: 4px; }
+</style>
+</head>
+<body>
+
+<div class="panel">
+  <div class="header">
+    <h2>ИИ-Агент Испытаний</h2>
+    <button class="secondary" onclick="openSettings()">⚙️ API</button>
+  </div>
+  <input type="text" id="urlInput" placeholder="URL данных из сети (необязательно)">
+  <textarea id="promptInput" rows="2" placeholder="Задача: что рассчитать и какие графики построить..."></textarea>
+  <div class="row">
+    <button class="secondary" id="fileBtn" onclick="document.getElementById('fileInput').click()">📎 Файл (CSV/TXT)</button>
+    <input type="file" id="fileInput" style="display:none" onchange="handleFile(this)">
+    <button id="runBtn" onclick="runAgent()">▶ Запустить</button>
+  </div>
+  <div class="status" id="statusText">Готов к работе (можно добавить на главный экран Chrome)</div>
+</div>
+
+<iframe id="sandbox" sandbox="allow-scripts allow-same-origin allow-downloads"></iframe>
+
+<div class="modal" id="settingsModal">
+  <div class="modal-box">
+    <h3>Настройки ИИ-движка</h3>
+    <label>URL API (OpenAI / OpenRouter / Local):</label>
+    <input type="text" id="apiUrl" value="https://openrouter.ai/api/v1/chat/completions">
+    <label>Имя модели:</label>
+    <input type="text" id="modelName" value="openai/gpt-4o-mini">
+    <label>API Ключ (пусто для локального):</label>
+    <input type="text" id="apiKey" placeholder="sk-...">
+    <div class="row" style="margin-top:8px;">
+      <button class="secondary" onclick="closeSettings()">Отмена</button>
+      <button onclick="saveSettings()">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  let fileContent = "";
+  let fileName = "";
+
+  // Load saved settings
+  window.onload = () => {
+    if (localStorage.getItem("ai_api_url")) document.getElementById("apiUrl").value = localStorage.getItem("ai_api_url");
+    if (localStorage.getItem("ai_model_name")) document.getElementById("modelName").value = localStorage.getItem("ai_model_name");
+    if (localStorage.getItem("ai_api_key")) document.getElementById("apiKey").value = localStorage.getItem("ai_api_key");
+    showWelcome();
+  };
+
+  function showWelcome() {
+    const doc = document.getElementById("sandbox").contentWindow.document;
+    doc.open();
+    doc.write(`<body style="font-family:sans-serif;padding:20px;background:#121212;color:#e0e0e0;line-height:1.5;">
+      <div style="background:#1e1e1e;border-radius:12px;padding:16px;border:1px solid #333;">
+        <h3 style="margin-top:0;color:#64b5f6;">Автономная веб-версия готова</h3>
+        <p>1. Нажмите <b>⚙️ API</b> и укажите ключ (OpenRouter, DeepSeek, OpenAI или локальный сервер).</p>
+        <p>2. Прикрепите CSV/TXT файл испытаний или вставьте ссылку на данные.</p>
+        <p>3. Опишите задачу и нажмите <b>▶ Запустить</b>.</p>
+      </div></body>`);
+    doc.close();
+  }
+
+  function openSettings() { document.getElementById("settingsModal").style.display = "flex"; }
+  function closeSettings() { document.getElementById("settingsModal").style.display = "none"; }
+  function saveSettings() {
+    localStorage.setItem("ai_api_url", document.getElementById("apiUrl").value.trim());
+    localStorage.setItem("ai_model_name", document.getElementById("modelName").value.trim());
+    localStorage.setItem("ai_api_key", document.getElementById("apiKey").value.trim());
+    closeSettings();
+    setStatus("Настройки сохранены");
+  }
+
+  function setStatus(msg) { document.getElementById("statusText").innerText = msg; }
+
+  function handleFile(input) {
+    const file = input.files[0];
+    if (!file) return;
+    fileName = file.name;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const lines = e.target.result.split(/\r?\n/).slice(0, 400);
+      fileContent = lines.join("\n");
+      document.getElementById("fileBtn").innerText = `Файл: ${fileName} (${lines.length} стр.)`;
+      setStatus(`Загружен файл ${fileName}`);
+    };
+    reader.readAsText(file);
+  }
+
+  async function runAgent() {
+    const apiUrl = document.getElementById("apiUrl").value.trim();
+    const model = document.getElementById("modelName").value.trim();
+    const apiKey = document.getElementById("apiKey").value.trim();
+    const task = document.getElementById("promptInput").value.trim();
+    const targetUrl = document.getElementById("urlInput").value.trim();
+
+    if (!task) { alert("Введите задачу для агента"); return; }
+    if (!apiKey && !apiUrl.includes("localhost") && !apiUrl.includes("127.0.0.1")) {
+      openSettings(); return;
+    }
+
+    const runBtn = document.getElementById("runBtn");
+    runBtn.disabled = true;
+    let webData = "";
+
+    try {
+      if (targetUrl) {
+        setStatus("Шаг 1/2: Загрузка данных из сети...");
+        try {
+          const res = await fetch(targetUrl.startsWith("http") ? targetUrl : "https://" + targetUrl);
+          webData = (await res.text()).slice(0, 12000);
+        } catch (err) {
+          webData = "Не удалось загрузить URL напрямую из-за CORS браузера: " + err.message;
+        }
+      }
+
+      setStatus("Шаг 2/2: Генерация программы анализа...");
+      let prompt = `ЗАДАЧА ПОЛЬЗОВАТЕЛЯ:\n${task}\n\n`;
+      if (fileContent) prompt += `ДАННЫЕ ИЗ ФАЙЛА (${fileName}):\n\`\`\`\n${fileContent}\n\`\`\`\n\n`;
+      if (webData) prompt += `ДАННЫЕ ИЗ СЕТИ (${targetUrl}):\n\`\`\`\n${webData}\n\`\`\`\n\n`;
+      prompt += "Сгенерируй полный, самодостаточный HTML5-документ с CSS и JavaScript, который решает задачу, считает метрики, строит интерактивный график (через CDN https://cdn.jsdelivr.net/npm/chart.js) и выводит сводную таблицу. Верни ТОЛЬКО валидный HTML-код без пояснений и без markdown-оберток.";
+
+      const headers = { "Content-Type": "application/json" };
+      if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
+
+      const response = await fetch(apiUrl, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model,
+          temperature: 0.2,
+          messages: [
+            { role: "system", content: "Ты инженер-программист и аналитик данных испытаний. Ты создаешь автономные однофайловые HTML+JS веб-приложения с темной темой, адаптивной версткой под экран смартфона, библиотекой Chart.js для графиков и кнопкой экспорта отчета в CSV. Отвечай ТОЛЬКО чистым HTML-кодом." },
+            { role: "user", content: prompt }
+          ]
+        })
+      });
+
+      if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`HTTP ${response.status}: ${errText}`);
+      }
+
+      const data = await response.json();
+      let html = data.choices[0].message.content.trim();
+      html = html.replace(/^```html\s*/i, "").replace(/^```\s*/i, "").replace(/```$/i, "").trim();
+
+      const doc = document.getElementById("sandbox").contentWindow.document;
+      doc.open();
+      doc.write(html);
+      doc.close();
+      setStatus("Готово!");
+    } catch (e) {
+      setStatus("Ошибка: " + e.message);
+      alert("Ошибка: " + e.message);
+    } finally {
+      runBtn.disabled = false;
+    }
+  }
+</script>
+</body>
+</html>
